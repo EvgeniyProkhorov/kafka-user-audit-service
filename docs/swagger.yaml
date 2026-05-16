@@ -1,0 +1,250 @@
+basePath: /
+definitions:
+  httptransport.AuditEventResponse:
+    properties:
+      action:
+        type: string
+      event_id:
+        type: string
+      meta:
+        type: object
+      resource_id:
+        type: string
+      timestamp:
+        type: string
+    type: object
+  httptransport.CreateAuditEventRequest:
+    properties:
+      action:
+        enum:
+        - login
+        - view
+        - purchase
+        type: string
+      meta:
+        type: object
+      resource_id:
+        type: string
+      user_id:
+        type: string
+    required:
+    - action
+    - resource_id
+    - user_id
+    type: object
+  httptransport.CreateAuditEventResponse:
+    properties:
+      event_id:
+        type: string
+      timestamp:
+        type: string
+    type: object
+  httptransport.GetStatsResponse:
+    properties:
+      group_by:
+        type: string
+      items:
+        items:
+          $ref: '#/definitions/httptransport.StatsItemResponse'
+        type: array
+    type: object
+  httptransport.ListAuditEventsResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/httptransport.AuditEventResponse'
+        type: array
+    type: object
+  httptransport.RebuildStatsResponse:
+    properties:
+      status:
+        type: string
+    type: object
+  httptransport.StatsItemResponse:
+    properties:
+      count:
+        type: integer
+      group:
+        type: string
+    type: object
+  response.APIError:
+    properties:
+      code:
+        type: string
+      fields:
+        additionalProperties:
+          type: string
+        type: object
+      message:
+        type: string
+    type: object
+  response.ErrorResponse:
+    properties:
+      error:
+        $ref: '#/definitions/response.APIError'
+    type: object
+info:
+  contact: {}
+  description: |-
+    Микросервис аудита пользовательских действий с PostgreSQL и Apache Kafka.
+    Сервис записывает audit-события, публикует их в Kafka и позволяет получать историю и статистику.
+  title: Kafka User Audit Service API
+  version: "1.0"
+paths:
+  /api/admin/rebuild-stats:
+    post:
+      description: Перечитывает события из Kafka topic user-actions за указанный период
+        и пересчитывает агрегаты в stats_cache. Это демонстрация replay-возможностей
+        Kafka.
+      parameters:
+      - description: Start date in YYYY-MM-DD format
+        in: query
+        name: from
+        required: true
+        type: string
+      - description: End date in YYYY-MM-DD format
+        in: query
+        name: to
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httptransport.RebuildStatsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.ErrorResponse'
+      summary: Пересчитать статистику через Kafka replay
+      tags:
+      - admin
+  /api/audit:
+    get:
+      description: Возвращает audit-события пользователя из PostgreSQL с фильтрацией
+        и пагинацией.
+      parameters:
+      - description: User ID
+        in: query
+        name: user_id
+        required: true
+        type: string
+      - description: 'Action filter: login, view, purchase'
+        enum:
+        - login
+        - view
+        - purchase
+        in: query
+        name: action
+        type: string
+      - description: Start date filter in YYYY-MM-DD format
+        in: query
+        name: from
+        type: string
+      - description: End date filter in YYYY-MM-DD format
+        in: query
+        name: to
+        type: string
+      - description: Page number, default 1
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - description: Page size, default 50, max 100
+        in: query
+        maximum: 100
+        minimum: 1
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httptransport.ListAuditEventsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.ErrorResponse'
+      summary: Получить историю действий пользователя
+      tags:
+      - audit
+    post:
+      consumes:
+      - application/json
+      description: Сохраняет audit-событие в PostgreSQL и публикует сообщение в Kafka
+        topic user-actions с ключом user_id.
+      parameters:
+      - description: Audit event payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httptransport.CreateAuditEventRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/httptransport.CreateAuditEventResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.ErrorResponse'
+      summary: Записать пользовательское действие
+      tags:
+      - audit
+  /api/stats:
+    get:
+      description: Возвращает агрегированную статистику пользователя из PostgreSQL.
+        Для простоты данные считаются из БД; в production такие агрегаты можно считать
+        через Kafka Streams или ksqlDB.
+      parameters:
+      - description: User ID
+        in: query
+        name: user_id
+        required: true
+        type: string
+      - description: 'Group by: action or day'
+        enum:
+        - action
+        - day
+        in: query
+        name: group_by
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httptransport.GetStatsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/response.ErrorResponse'
+      summary: Получить сводную статистику
+      tags:
+      - stats
+swagger: "2.0"
